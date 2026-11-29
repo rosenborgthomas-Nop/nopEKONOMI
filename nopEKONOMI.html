@@ -5485,7 +5485,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261129 v01';
+const APP_VERSION = '261129 v02';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -5782,19 +5782,44 @@ function bookStorageSupported(){
   return typeof window.showDirectoryPicker === 'function' && 'indexedDB' in window;
 }
 
-function openIdb(){
-  // Telefonen får inte öppna databasen. Där ligger sparade mapphandtag, och
-  // bara att läsa upp dem efter en omstart låser sidan.
-  if(fileHandleProbeBlocksUi()){
-    agentDebugLog('H1', 'nopEKONOMI.html:openIdb', 'idb skipped on mobile probe block', {});
-    return Promise.resolve(null);
-  }
+function openIdbRaw(){
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
     req.onupgradeneeded = () => { req.result.createObjectStore(IDB_STORE); };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+function openIdb(){
+  // Telefonen får inte öppna databasen i de vanliga filsonderna.
+  // Ett sparat handtag får hämtas separat (utan getFile) så nästa tryck
+  // kan läsa filen utan att öppna väljaren igen.
+  if(fileHandleProbeBlocksUi()){
+    agentDebugLog('H1', 'nopEKONOMI.html:openIdb', 'idb skipped on mobile probe block', {});
+    return Promise.resolve(null);
+  }
+  return openIdbRaw();
+}
+
+function idbGetRaw(key){
+  return openIdbRaw().then(db => new Promise((resolve, reject) => {
+    if(!db){ resolve(null); return; }
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  })).catch(() => null);
+}
+
+function idbPutRaw(key, value){
+  return openIdbRaw().then(db => new Promise((resolve, reject) => {
+    if(!db){ resolve(); return; }
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  })).catch(() => {});
 }
 
 function idbGet(key){
@@ -6199,12 +6224,41 @@ function denyBookWriteAccess(message){
 
 let mobileBookReadRetryBusy = false;
 let mobileBookReadRetryAt = 0;
+let mobileNeedFilePicker = false;
+
+function mobileFileHandleFlagKey(id){
+  return 'msmoney_mobile_file__' + STORAGE_SCOPE + '_' + id;
+}
+
+function hasRememberedMobileBookFile(id){
+  try{ return localStorage.getItem(mobileFileHandleFlagKey(id)) === '1'; } catch(e){ return false; }
+}
+
+function rememberMobileBookFileFlag(id){
+  if(!id) return;
+  try{ localStorage.setItem(mobileFileHandleFlagKey(id), '1'); } catch(e){ /* ignore */ }
+}
 
 function requestMobileBookFileReadRetry(){
   const now = Date.now();
   if(now - mobileBookReadRetryAt < 700) return;
   mobileBookReadRetryAt = now;
   runMobileBookFileReadRetry();
+}
+
+async function prefetchMobileBookFileHandle(id){
+  if(!id || id !== bookId) return;
+  if(liveHandle(id, 'file')) return;
+  const handle = await withTimeout(idbGetRaw(id), 2500, null);
+  if(!handle || id !== bookId) return;
+  if(typeof handle.getFile !== 'function') return;
+  rememberLiveHandle(id, 'file', handle);
+  updateBookFileSyncStatusUi();
+}
+
+function scheduleMobileBookHandlePrefetch(id){
+  if(!fileHandleProbeBlocksUi() || !id) return;
+  setTimeout(() => { prefetchMobileBookFileHandle(id); }, 0);
 }
 
 function updateBookFileSyncStatusUi(){
@@ -6254,13 +6308,21 @@ function updateBookFileSyncStatusUi(){
     }
     if(mobileBookReadRetryBusy) return;
     const live = !!bookDriveContact;
+    const remembered = !!(liveHandle(bookId, 'file') || hasRememberedMobileBookFile(bookId));
     phoneBox.className = live ? 'report notice-action' : 'notice notice-action';
-    phoneBox.title = live
-      ? 'Tryck för att läsa om från bokfilen'
-      : 'Tryck för att hämta senaste från bokfilen';
-    phoneBox.textContent = live
-      ? 'Senaste upplagan från bokmappen.'
-      : 'Telefonkopia. Tryck för att hämta senaste från bokmappen.';
+    if(live){
+      phoneBox.title = 'Tryck för att läsa om från bokfilen';
+      phoneBox.textContent = 'Senaste upplagan från bokmappen.';
+    } else if(mobileNeedFilePicker){
+      phoneBox.title = 'Tryck för att välja bokfilen';
+      phoneBox.textContent = 'Kunde inte läsa automatiskt. Tryck för att välja bokfilen.';
+    } else if(remembered){
+      phoneBox.title = 'Tryck för att hämta senaste från bokfilen';
+      phoneBox.textContent = 'Telefonkopia. Tryck för att hämta senaste från bokmappen.';
+    } else {
+      phoneBox.title = 'Tryck för att välja bokfilen';
+      phoneBox.textContent = 'Telefonkopia. Tryck för att välja bokfilen i mappen.';
+    }
     return;
   }
 
@@ -6321,58 +6383,83 @@ function updateBookFileSyncStatusUi(){
   }
 }
 
+async function applyMobileBookFromHandle(fileHandle){
+  const wantedName = bookMainFileName(bookName(bookId));
+  const pickedName = String(fileHandle.name || '');
+  const title = bookNameFromMainFileName(pickedName);
+  if(title && title.toLowerCase() !== String(bookName(bookId) || '').toLowerCase()){
+    throw new Error('Valde "' + pickedName + '" men den öppna boken är "' + wantedName + '".');
+  }
+  rememberLiveHandle(bookId, 'file', fileHandle);
+  const parsed = await withTimeout(readBookFileRaw(fileHandle), 20000, null);
+  if(!parsed) throw new Error('Bokfilen svarade inte.');
+  await applyBookFromFilePayload(parsed);
+  rebuildBookLookup();
+  if(typeof renderStart === 'function') renderStart();
+  rememberMobileBookFileFlag(bookId);
+  mobileNeedFilePicker = false;
+  await withTimeout(idbPutRaw(bookId, fileHandle), 2500, null);
+  showAppToast('Senaste upplagan hämtades från bokfilen.', 'report');
+}
+
+async function pickMobileBookFileHandle(){
+  if(typeof window.showOpenFilePicker === 'function'){
+    const picks = await window.showOpenFilePicker({
+      id: 'hemekonomi-bookfile-' + STORAGE_SCOPE,
+      mode: 'read',
+      multiple: false,
+      startIn: 'documents',
+      types: [{ description: 'Bokfil', accept: { 'application/json': ['.json'] } }]
+    });
+    return picks && picks[0] ? picks[0] : null;
+  }
+  if(typeof window.showDirectoryPicker === 'function'){
+    const dir = await window.showDirectoryPicker({
+      id: 'hemekonomi-workspace-' + STORAGE_SCOPE,
+      mode: 'read',
+      startIn: 'documents'
+    });
+    const wanted = bookMainFileName(bookName(bookId));
+    const fileHandle = await withTimeout(dir.getFileHandle(wanted), 8000, null);
+    if(!fileHandle){
+      throw new Error('Hittade inte "' + wanted + '" i den valda mappen.');
+    }
+    return fileHandle;
+  }
+  throw new Error('Den här webbläsaren kan inte välja bokfilen.');
+}
+
 async function runMobileBookFileReadRetry(){
   if(mobileBookReadRetryBusy) return;
   if(!bookId || !isFileBook(bookId)) return;
   const box = el('startFileSyncNotice');
   mobileBookReadRetryBusy = true;
-  if(box){
-    box.style.opacity = '0.6';
-    box.textContent = 'Väljer bokfil…';
-  }
-  let fileHandle = null;
+  if(box) box.style.opacity = '0.6';
+  const forcePicker = mobileNeedFilePicker;
+  mobileNeedFilePicker = false;
   try{
-    // Första await måste vara väljaren — annars släpper Android användargesten.
-    if(typeof window.showOpenFilePicker === 'function'){
-      const picks = await window.showOpenFilePicker({
-        id: 'hemekonomi-bookfile-' + STORAGE_SCOPE,
-        mode: 'read',
-        multiple: false,
-        startIn: 'documents',
-        types: [{ description: 'Bokfil', accept: { 'application/json': ['.json'] } }]
-      });
-      fileHandle = picks && picks[0] ? picks[0] : null;
-    } else if(typeof window.showDirectoryPicker === 'function'){
-      const dir = await window.showDirectoryPicker({
-        id: 'hemekonomi-workspace-' + STORAGE_SCOPE,
-        mode: 'read',
-        startIn: 'documents'
-      });
-      const wanted = bookMainFileName(bookName(bookId));
-      fileHandle = await withTimeout(dir.getFileHandle(wanted), 8000, null);
-      if(!fileHandle){
-        throw new Error('Hittade inte "' + wanted + '" i den valda mappen.');
+    let fileHandle = forcePicker ? null : liveHandle(bookId, 'file');
+
+    if(fileHandle && typeof fileHandle.getFile === 'function'){
+      if(box) box.textContent = 'Läser bokfilen…';
+      if(typeof fileHandle.requestPermission === 'function'){
+        const perm = await withTimeout(fileHandle.requestPermission({ mode: 'read' }), 8000, 'timeout');
+        if(perm !== 'granted'){
+          mobileNeedFilePicker = true;
+          setBookDriveContact(false);
+          showAppToast('Kunde inte nå bokfilen automatiskt. Tryck igen för att välja den.');
+          return;
+        }
       }
-    } else {
-      throw new Error('Den här webbläsaren kan inte välja bokfilen.');
+      await applyMobileBookFromHandle(fileHandle);
+      return;
     }
-    if(!fileHandle){
-      throw new Error('Ingen fil valdes.');
-    }
-    const wantedName = bookMainFileName(bookName(bookId));
-    const pickedName = String(fileHandle.name || '');
-    const title = bookNameFromMainFileName(pickedName);
-    if(title && title.toLowerCase() !== String(bookName(bookId) || '').toLowerCase()){
-      throw new Error('Valde "' + pickedName + '" men den öppna boken är "' + wantedName + '".');
-    }
+
+    if(box) box.textContent = 'Väljer bokfil…';
+    fileHandle = await pickMobileBookFileHandle();
+    if(!fileHandle) throw new Error('Ingen fil valdes.');
     if(box) box.textContent = 'Läser bokfilen…';
-    rememberLiveHandle(bookId, 'file', fileHandle);
-    const parsed = await withTimeout(readBookFileRaw(fileHandle), 20000, null);
-    if(!parsed) throw new Error('Bokfilen svarade inte.');
-    await applyBookFromFilePayload(parsed);
-    rebuildBookLookup();
-    if(typeof renderStart === 'function') renderStart();
-    showAppToast('Senaste upplagan hämtades från bokfilen.', 'report');
+    await applyMobileBookFromHandle(fileHandle);
   } catch(e){
     const aborted = e && (e.name === 'AbortError' || e.name === 'NotAllowedError'
       || /Ingen fil valdes/i.test(String(e.message || '')));
@@ -11850,6 +11937,7 @@ async function openBook(id){
         lastTaxonomyHealNotes = [];
       }
       clearTimeout(openStall);
+      scheduleMobileBookHandlePrefetch(id);
       agentLog('D', 'nopEKONOMI.html:openBook', 'openBook returned', { path: 'android-mirror' });
       return;
     }
@@ -12394,6 +12482,7 @@ async function runLoginOpenAction(source){
         updateBookFileSyncStatusUi();
         loginDebugNotice('visar start');
         show('start');
+        scheduleMobileBookHandlePrefetch(chosen);
       } catch(err){
         const msg = String(err && err.message || err || '').slice(0, 180);
         agentDebugLog('H6', 'nopEKONOMI.html:openBookBtn', 'mobile mirror branch failed', {
