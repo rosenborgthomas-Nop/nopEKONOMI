@@ -1,0 +1,16 @@
+---
+description: Always commit and push when bumping APP_VERSION / CACHE_NAME
+alwaysApply: true
+---
+
+# Publicera versioner utan att fråga
+
+När `APP_VERSION` i `nopEKONOMI.html` och/eller `CACHE_NAME` i `sw.js` höjs (format `ÅÅMMDD vNN`, löpnummer 01–99 som nollställs vid nytt datum):
+
+1. Commita relevanta publiceringsfiler (`nopEKONOMI.html`, `sw.js`, och eventuellt `manifest.json` / ikoner om de ingår).
+2. Pusha till `origin` (GitHub Pages) **utan att fråga först**.
+3. Berätta kort vilken version som pushats.
+
+Undantag: fråga först om ändringen innehåller hemligheter, eller om användaren uttryckligen sagt att den här omgången *inte* ska publiceras.
+
+Lokala editeringar syns inte på telefonen förrän de är pushade — GitHub Pages är källan till PWA-uppdateringar.
