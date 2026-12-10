@@ -1689,17 +1689,23 @@ body.trend-view-active{
 .report-table tr.report-cat-toggle td.report-label-col{
   cursor:pointer;
 }
-.report-table tr.report-cat-toggle td.report-label-col::before{
-  content:'▾ ';
+.report-table .report-cat-expand-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  margin-right:0.12em;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:#22b14c;
+  cursor:pointer;
   font-size:2em;
   font-weight:700;
   line-height:1;
   vertical-align:-0.12em;
-  color:#22b14c;
 }
-.report-table tr.report-cat-toggle.is-collapsed td.report-label-col::before{
-  content:'▸ ';
-  color:#22b14c;
+.report-table .report-cat-label-text{
+  cursor:pointer;
 }
 .report-table tr.report-cat-toggle.is-collapsed td.report-label-col::after{
   content:' ∗';
@@ -3419,7 +3425,7 @@ footer p{
 
 /* --- 11. Kontoutdrag ------------------------------------------------- */
 
-/* Kontoraderna på Start öppnar sitt kontoutdrag vid dubbelklick. */
+/* Kontoraderna på Start öppnar sitt kontoutdrag vid klick. */
 .summary-row.openable{ cursor:pointer; }
 .summary-row.openable:hover{ background:rgba(201,162,39,0.10); }
 
@@ -4371,7 +4377,7 @@ tbody tr.row-future td{ font-style:italic; }
       </div>
       <div id="startAccountsOverviewHead">
         <h2>Kontoöversikt</h2>
-        <p class="sub">Saldon för dina konton. Dubbelklicka på ett konto för att öppna dess kontoutdrag.</p>
+        <p class="sub">Saldon för dina konton. Tryck på ett konto för att öppna dess kontoutdrag.</p>
       </div>
 
       <div class="messages" id="startMessages"></div>
@@ -5485,7 +5491,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261129 v02';
+const APP_VERSION = '261210 v01';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -12661,10 +12667,6 @@ async function refreshStartBackupHintFromDisk(){
 }
 
 function renderStart(){
-  if(fileHandleProbeBlocksUi() && startAccountsOverviewHead){
-    const sub = startAccountsOverviewHead.querySelector('.sub');
-    if(sub) sub.textContent = 'Saldon för dina konton. Tryck på ett konto för att öppna dess kontoutdrag.';
-  }
   startMenu.selectedIndex = 0;
   syncTrendMenuGates();
   startPeriodMode = loadStartPeriodMode();
@@ -12738,13 +12740,8 @@ function summaryRow(labelText, value, isTotal){
   // Summaraden är ingen plats man kan gå in i — bara kontona öppnas.
   if(!isTotal){
     const open = () => openLedger(labelText);
-    if(fileHandleProbeBlocksUi()){
-      row.title = 'Tryck för att öppna kontoutdraget';
-      row.addEventListener('click', open);
-    } else {
-      row.title = 'Dubbelklicka för att öppna kontoutdraget';
-      row.addEventListener('dblclick', open);
-    }
+    row.title = 'Tryck för att öppna kontoutdraget';
+    row.addEventListener('click', open);
   }
 
   const label = document.createElement('span');
@@ -13582,7 +13579,7 @@ function reportAmountCell(raw, absolute, opts){
     : '';
   const drillClass = drillPayload ? ' report-drillable' : '';
   const tip = drillPayload
-    ? ' title="Dubbelklicka för transaktionslista"'
+    ? ' title="Klicka för transaktionslista"'
     : '';
   return {
     html: '<td class="num' + (neg ? ' neg' : '') + (opts.parenItalic ? ' total-amt' : '')
@@ -14971,18 +14968,26 @@ function reportLabelRowHtml(label, months, monthly, total, absolute, rowClass, o
     ? '<em class="report-fallback-sub">' + escapeHtml(label) + '</em>'
     : escapeHtml(label);
   const amountOpts = Object.assign({}, opts.parenItalic ? { parenItalic: true } : {}, opts.drill ? { drill: opts.drill } : {});
-  let tipText = label;
+  let labelInner = labelHtml;
+  let tip = '';
   if(opts.collapseToggle){
-    tipText = opts.collapsed
-      ? 'Klicka för att visa underkategorier. Dubbelklicka för diagram: ' + label
-      : 'Klicka för att dölja underkategorier. Dubbelklicka för diagram: ' + label;
-  } else if(chartId){
-    tipText = 'Dubbelklicka för diagram: ' + label;
+    const chev = opts.collapsed ? '▸' : '▾';
+    const expanded = opts.collapsed ? 'false' : 'true';
+    const nameTip = chartId
+      ? 'Klicka för diagram: ' + label
+      : label;
+    labelInner = '<button type="button" class="report-cat-expand-btn" data-report-cat-expand'
+      + ' aria-expanded="' + expanded + '" title="Fäll ut/in underkategorier">'
+      + chev + '</button>'
+      + '<span class="report-cat-label-text" title="' + escapeHtml(nameTip) + '">'
+      + labelHtml + '</span>';
+  } else {
+    const tipText = chartId ? 'Klicka för diagram: ' + label : label;
+    tip = ' title="' + escapeHtml(tipText) + '"';
   }
-  const tip = ' title="' + escapeHtml(tipText) + '"';
   return '<tr' + cls + dataAttr + groupAttr + hiddenAttr + ariaAttr + '>'
     + '<td class="report-label-col"' + tip + '>'
-    + labelHtml + '</td>'
+    + labelInner + '</td>'
     + reportAmountCells(months, monthly, total, absolute, amountOpts)
     + '</tr>';
 }
@@ -15248,15 +15253,8 @@ function renderCategoryReportTable(fromIso, toIso){
 function bindCategoryReportCollapseUi(){
   if(!reportBody || reportBody.dataset.catCollapseBound === '1') return;
   reportBody.dataset.catCollapseBound = '1';
-  let collapseTimer = null;
 
-  function clearCollapseTimer(){
-    if(!collapseTimer) return;
-    clearTimeout(collapseTimer);
-    collapseTimer = null;
-  }
-
-  function toggleCategoryBlock(tr, labelTd){
+  function toggleCategoryBlock(tr){
     const group = tr.getAttribute('data-cat-group');
     if(!group) return;
     const collapsing = !tr.classList.contains('is-collapsed');
@@ -15272,37 +15270,22 @@ function bindCategoryReportCollapseUi(){
     }
     tr.classList.toggle('is-collapsed', collapsing);
     tr.setAttribute('aria-expanded', collapsing ? 'false' : 'true');
-    const label = (labelTd.textContent || '').trim();
-    labelTd.title = collapsing
-      ? 'Klicka för att visa underkategorier. Dubbelklicka för diagram: ' + label
-      : 'Klicka för att dölja underkategorier. Dubbelklicka för diagram: ' + label;
+    const btn = tr.querySelector('[data-report-cat-expand]');
+    if(btn){
+      btn.textContent = collapsing ? '▸' : '▾';
+      btn.setAttribute('aria-expanded', collapsing ? 'false' : 'true');
+    }
   }
 
   reportBody.addEventListener('click', e => {
-    const hit = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
-    const labelTd = hit && hit.closest && hit.closest('td.report-label-col');
-    if(!labelTd) return;
-    const tr = labelTd.closest('tr.report-cat-toggle');
+    const btn = e.target && e.target.closest && e.target.closest('[data-report-cat-expand]');
+    if(!btn) return;
+    const tr = btn.closest('tr.report-cat-toggle');
     if(!tr || !tr.getAttribute('data-cat-group')) return;
     e.preventDefault();
     e.stopPropagation();
-    // Vänta kort så dubbelklick (diagram) inte råkar fälla in/ut.
-    if(e.detail > 1){
-      clearCollapseTimer();
-      return;
-    }
-    clearCollapseTimer();
-    collapseTimer = setTimeout(() => {
-      collapseTimer = null;
-      toggleCategoryBlock(tr, labelTd);
-    }, 280);
-  }, true);
-
-  reportBody.addEventListener('dblclick', e => {
-    const hit = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement);
-    const labelTd = hit && hit.closest && hit.closest('td.report-label-col');
-    if(labelTd && labelTd.closest('tr.report-cat-toggle')) clearCollapseTimer();
-  }, true);
+    toggleCategoryBlock(tr);
+  });
 }
 
 function collectNetOverTime(fromIso, toIso){
@@ -16286,7 +16269,7 @@ function trendInUtDrillCellHtml(amount, month, side, amtCls){
   const drill = { t: 'trend', side: side, periodKey: month, returnView: 'trend' };
   return '<td class="num report-drillable' + amtCls + '"'
     + ' data-drill="' + escapeAttr(JSON.stringify(drill)) + '"'
-    + ' title="Dubbelklicka för transaktionslista">'
+    + ' title="Klicka för transaktionslista">'
     + escapeHtml(formatReportInt(Math.round(amount)))
     + '</td>';
 }
@@ -16917,7 +16900,7 @@ function renderTrendDetailList(kind){
     rows += '<tr data-trend-drill-kind="' + escapeAttr(kind) + '"'
       + ' data-trend-drill-name="' + escapeAttr(it.name) + '"'
       + (on ? ' class="trend-picked"' : '')
-      + ' title="Dubbelklicka för egen prognos">'
+      + ' title="Klicka för egen prognos">'
       + '<td class="cl-name">' + escapeHtml(it.name) + '</td>'
       + '<td class="cl-count num">' + escapeHtml(formatReportInt(Math.round(it.net))) + '</td>'
       + '<td class="cl-trend"><input type="checkbox" data-trend-detail-pick="'
@@ -16937,7 +16920,7 @@ function renderTrendDetailList(kind){
     if(note){
       note.textContent = 'Bocka högst ' + TREND_DETAIL_PICK_MAX
         + ' för gemensamt diagram (' + n + ' valda). '
-        + 'Dubbelklicka för egen prognos.';
+        + 'Klicka på namnet för egen prognos.';
     }
   };
   wrap.innerHTML = head
@@ -16949,7 +16932,7 @@ function renderTrendDetailList(kind){
     + '<p class="report-empty-note trend-detail-note">'
     + 'Bocka högst ' + TREND_DETAIL_PICK_MAX
     + ' för gemensamt diagram (' + pickCount + ' valda). '
-    + 'Dubbelklicka för egen prognos.</p>'
+    + 'Klicka på namnet för egen prognos.</p>'
     + '</div>'
     + '<table class="care-list-table report-table"><thead><tr>'
     + '<th>' + escapeHtml(colLabels[kind] || 'Namn') + '</th>'
@@ -17001,10 +16984,6 @@ function renderTrendDetailList(kind){
   }
   for(const box of boxes){
     box.addEventListener('click', e => e.stopPropagation());
-    box.addEventListener('dblclick', e => {
-      e.preventDefault();
-      e.stopPropagation();
-    });
     box.addEventListener('change', () => {
       const name = box.getAttribute('data-trend-detail-pick') || '';
       const res = setTrendDetailPick(kind, name, box.checked);
@@ -18435,7 +18414,8 @@ function refreshTrendPagePreview(){
 
 if(trendBackBtn) trendBackBtn.addEventListener('click', trendNavigateBack);
 if(trendBody){
-  trendBody.addEventListener('dblclick', e => {
+  trendBody.addEventListener('click', e => {
+    if(e.target.closest && e.target.closest('input, button')) return;
     const drillRow = e.target && e.target.closest
       && e.target.closest('tr[data-trend-drill-kind][data-trend-drill-name]');
     if(drillRow){
@@ -18812,7 +18792,7 @@ function toplistNameSortLabel(kind){
 
 function toplistRowHtmlFromEntry(item){
   return '<li class="toplist-row" data-chart-id="' + escapeAttr(item.chartId)
-    + '" title="Dubbelklicka för diagram: ' + escapeAttr(item.name) + '"><span>'
+    + '" title="Klicka för diagram: ' + escapeAttr(item.name) + '"><span>'
     + escapeHtml(item.name) + '</span><span>'
     + escapeHtml(formatAmount(item.total)) + '</span></li>';
 }
@@ -19470,10 +19450,12 @@ function bindReportTableHighlightUi(){
   if(!reportBody) return;
   reportBody.addEventListener('click', e => {
     if(e.target.closest && e.target.closest('.report-copy-btn')) return;
+    if(e.target.closest && e.target.closest('[data-report-cat-expand]')) return;
     const table = reportBody.querySelector('.report-table');
     if(!table) return;
 
     const colEl = e.target.closest && e.target.closest('[data-report-col]');
+    if(colEl && colEl.hasAttribute && colEl.hasAttribute('data-drill')) return;
     if(colEl && (colEl.tagName === 'TH' || colEl.classList.contains('num'))){
       const colKey = colEl.getAttribute('data-report-col');
       if(!colKey) return;
@@ -19517,7 +19499,8 @@ function bindReportRowChartUi(){
     });
   }
   if(reportBody){
-    reportBody.addEventListener('dblclick', e => {
+    reportBody.addEventListener('click', e => {
+      if(e.target.closest && e.target.closest('[data-report-cat-expand]')) return;
       const topLi = e.target.closest && e.target.closest('li.toplist-row[data-chart-id]');
       if(topLi){
         const id = topLi.getAttribute('data-chart-id');
@@ -21080,7 +21063,7 @@ function careListRowHtml(item, idx){
   if(careListKind === 'bok'){
     const other = item.isCurrent ? '' : ' care-book-other';
     const tip = item.isCurrent
-      ? 'Aktuell bok — dubbelklicka för att ändra namn'
+      ? 'Aktuell bok — klicka för att ändra namn'
       : 'Andra böcker visas bara som information';
     const when = item.lastBackupAt ? formatBackupHintAt(item.lastBackupAt) : '—';
     return '<tr data-idx="' + idx + '" class="' + other.trim() + '" title="' + tip + '">'
@@ -21090,7 +21073,7 @@ function careListRowHtml(item, idx){
   }
   if(careListKind === 'konto'){
     const saldoCls = saldoClass(item.saldo);
-    return '<tr data-idx="' + idx + '" title="Dubbelklicka för att ändra namn">'
+    return '<tr data-idx="' + idx + '" title="Klicka för att ändra namn">'
       + '<td class="cl-name">' + esc + '</td>'
       + '<td class="cl-count">' + formatCount(item.count) + '</td>'
       + '<td class="cl-saldo ' + saldoCls + '">' + escapeHtml(formatAmount(item.saldo)) + '</td>'
@@ -21117,9 +21100,9 @@ function careListRowHtml(item, idx){
           : 'Avbockad i bocklistan — beloppet sparas men ingår inte i budgeten')
         : (isSub
           ? (isEmptySub
-            ? 'Dubbelklicka för transaktioner utan underkategori i vald period'
-            : 'Dubbelklicka för underkategorins transaktioner i vald period')
-          : 'Pilen fäller ut underkategorier. Dubbelklicka för kategorins transaktioner i vald period.'))
+            ? 'Klicka för transaktioner utan underkategori i vald period'
+            : 'Klicka för underkategorins transaktioner i vald period')
+          : 'Pilen fäller ut underkategorier. Klicka på namnet för kategorins transaktioner i vald period.'))
       : (isSub
         ? (isEmptySub
           ? 'Poster i kategorin utan underkategori'
@@ -21158,7 +21141,7 @@ function careListRowHtml(item, idx){
       + checkedAttr + ' aria-label="' + aria + '"></td>'
       + '</tr>';
   }
-  return '<tr data-idx="' + idx + '" title="Dubbelklicka för att ändra namn">'
+  return '<tr data-idx="' + idx + '" title="Klicka för att ändra namn">'
     + '<td class="cl-name">' + esc + '</td>'
     + '<td class="cl-count">' + formatCount(item.count) + '</td>'
     + '</tr>';
@@ -22132,7 +22115,13 @@ careListBody.addEventListener('click', e => {
   careListHighlightIdx = idx;
   updateCareListHighlight();
   if(careListScroll) careListScroll.focus();
-  // Trend/Budget: ingen toggle på radklick — bara pil (expand) och bockruta.
+  if(e.target.closest('input, button')) return;
+  if(careListKind === 'trend') return;
+  if(careListKind === 'budget'){
+    openBudgetItemLedger(idx);
+    return;
+  }
+  careListOpenHighlighted();
 });
 
 if(careListHead){
@@ -22155,7 +22144,7 @@ if(careListHead){
   });
 }
 
-/** Dubbelklick i Budget → kontoutdrag för kategori/underkategori i vald period. */
+/** Klick i Budget → kontoutdrag för kategori/underkategori i vald period. */
 function openBudgetItemLedger(idx){
   const item = careListItems[idx];
   if(!item || item.rowKind === 'total' || item.readOnly) return;
@@ -22175,30 +22164,6 @@ function openBudgetItemLedger(idx){
     returnView: 'budget'
   });
 }
-
-careListBody.addEventListener('dblclick', e => {
-  if(careListKind === 'trend') return;
-  if(careListKind === 'budget'){
-    if(e.target.closest('input, button, [data-budget-info], [data-budget-expand]')) return;
-    const tr = e.target.closest('tr[data-idx]');
-    if(!tr || careListIsEditOpen()) return;
-    const idx = +tr.dataset.idx;
-    careListHighlightIdx = idx;
-    updateCareListHighlight();
-    openBudgetItemLedger(idx);
-    return;
-  }
-  const tr = e.target.closest('tr[data-idx]');
-  if(!tr || careListIsEditOpen()) return;
-  const idx = +tr.dataset.idx;
-  if(careListKind === 'bok'){
-    const item = careListItems[idx];
-    if(!item || !item.isCurrent) return;
-  }
-  careListHighlightIdx = idx;
-  updateCareListHighlight();
-  careListOpenHighlighted();
-});
 
 const budgetPeriodMenu = el('budgetPeriodMenu');
 if(budgetPeriodMenu){
@@ -22438,7 +22403,7 @@ function renderBackupList(rows){
   for(let i = 0; i < backupListRows.length; i++){
     const row = backupListRows[i];
     const tip = row.kind === 'backup'
-      ? escapeHtml(row.fileName) + ' — klicka för att välja, dubbelklicka för att återställa'
+      ? escapeHtml(row.fileName) + ' — klicka för att välja, återställ med knappen'
       : escapeHtml(row.fileName) + ' — originalfilen (kan inte återställas hit)';
     const cls = row.kind === 'original' ? ' class="care-book-other"' : '';
     html += '<tr data-idx="' + i + '"' + cls + ' title="' + tip + '">'
@@ -22734,16 +22699,6 @@ if(backupBody){
     }
     backupHighlightIdx = idx;
     updateBackupHighlight();
-  });
-  backupBody.addEventListener('dblclick', e => {
-    const tr = e.target.closest('tr[data-idx]');
-    if(!tr) return;
-    const idx = +tr.dataset.idx;
-    const row = backupListRows[idx];
-    if(!row || row.kind !== 'backup') return;
-    backupHighlightIdx = idx;
-    updateBackupHighlight();
-    showBackupRestoreConfirm();
   });
 }
 
@@ -24169,7 +24124,7 @@ for(const id of newTxSummaIds){
 
 let newTxReturnView = 'start';
 let newTxTab = 'ut';
-let newTxSourceRow = null;   // transaktion vid dubbelklick — fylls i renderNewTransaction
+let newTxSourceRow = null;   // transaktion vid klick i kontoutdraget — fylls i renderNewTransaction
 let newTxSourceAccount = '';
 let newTxSourceIndex = -1;
 let newTxSourceKey = '';
@@ -28117,11 +28072,9 @@ function bindLedgerBodyEvents(tbody){
     updateLedgerHighlight();
     const scrollWrap = tbody.closest('.table-scroll');
     if(scrollWrap) scrollWrap.focus();
-  });
-
-  tbody.addEventListener('dblclick', e => {
     const item = ledgerItemFromTarget(e.target);
     if(!item || !item.row) return;
+    if(typeof isLockedLedgerRow === 'function' && isLockedLedgerRow(item.row)) return;
     hideTooltip();
     const fromView = ledgerMode === 'reportDrill' ? 'reportDrill' : 'ledger';
     const account = item.account || ledgerAccount;
