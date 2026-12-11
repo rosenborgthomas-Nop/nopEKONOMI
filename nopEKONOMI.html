@@ -5491,7 +5491,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261210 v01';
+const APP_VERSION = '261211 v01';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -10565,6 +10565,31 @@ function saveStartPeriodMode(mode){
   } catch(e){ /* ignore */ }
 }
 
+const DAY_BY_DAY_RANGE_KEY = 'msmoney_daybyday_range__' + STORAGE_SCOPE;
+const DAY_BY_DAY_RANGE_ALLOWED = { '1': 1, '3': 1, '6': 1, '12': 1 };
+
+function loadDayByDayRange(){
+  if(!bookId) return '1';
+  try{
+    const all = JSON.parse(localStorage.getItem(DAY_BY_DAY_RANGE_KEY));
+    const saved = all && typeof all === 'object' ? all[bookId] : null;
+    const v = saved == null ? '' : String(saved);
+    if(DAY_BY_DAY_RANGE_ALLOWED[v]) return v;
+  } catch(e){ /* ignore */ }
+  return '1';
+}
+
+function saveDayByDayRange(range){
+  if(!bookId) return;
+  const v = DAY_BY_DAY_RANGE_ALLOWED[String(range)] ? String(range) : '1';
+  try{
+    const all = JSON.parse(localStorage.getItem(DAY_BY_DAY_RANGE_KEY));
+    const store = all && typeof all === 'object' ? all : {};
+    store[bookId] = v;
+    localStorage.setItem(DAY_BY_DAY_RANGE_KEY, JSON.stringify(store));
+  } catch(e){ /* ignore */ }
+}
+
 function dayOfMonthBucket(iso){
   const d = Number(String(iso || '').slice(8, 10));
   if(!Number.isFinite(d) || d < 1) return 0;
@@ -10888,7 +10913,10 @@ function renderDayByDayPage(){
   const menu = el('dayByDayRangeMenu');
   if(!body) return;
   syncDayByDayZoomBtn();
-  if(menu && !['1', '3', '6', '12'].includes(menu.value)) menu.value = '1';
+  if(menu){
+    const saved = loadDayByDayRange();
+    menu.value = DAY_BY_DAY_RANGE_ALLOWED[saved] ? saved : '1';
+  }
   const months = menu ? (Number(menu.value) || 1) : 1;
 
   if(!book || !book.order || !book.order.length){
@@ -12793,6 +12821,7 @@ if(helpTextBackBtn){
 const dayByDayRangeMenu = el('dayByDayRangeMenu');
 if(dayByDayRangeMenu){
   dayByDayRangeMenu.addEventListener('change', () => {
+    saveDayByDayRange(dayByDayRangeMenu.value);
     if(views.dayByDay && !views.dayByDay.hidden) renderDayByDayPage();
   });
 }
