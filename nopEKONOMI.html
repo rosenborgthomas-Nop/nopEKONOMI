@@ -3016,6 +3016,12 @@ body.app-select-open{
   border-top:3px solid currentColor;
   flex:0 0 auto;
 }
+.konto-over-tid-toggles .konto-over-tid-summa{
+  margin-left:0.25em;
+  padding-left:0.85em;
+  border-left:1px solid var(--paper-line);
+  font-weight:700;
+}
 .chart-bar-hitarea{
   cursor:help;
   pointer-events:all;
@@ -5523,7 +5529,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261213 v01';
+const APP_VERSION = '261213 v02';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -15770,6 +15776,8 @@ function renderNetOverTimeReport(fromIso, toIso){
 }
 
 const KONTO_OVER_TID_PREFS_KEY = 'msmoney_konto_over_tid__' + STORAGE_SCOPE;
+const KONTO_OVER_TID_SUMMA_KEY = '__summa__';
+const KONTO_OVER_TID_SUMMA_COLOR = '#1A3050';
 const KONTO_OVER_TID_COLORS = [
   '#2B579A', '#3A8F5C', '#A33B3B', '#C47A2C', '#6B4C9A',
   '#1A7A8C', '#8C4A6E', '#5B7A1A', '#C45C2C', '#3D5A80',
@@ -15792,6 +15800,7 @@ function loadKontoOverTidOnMap(names){
   for(const name of names){
     map[name] = saved[name] === false ? false : true;
   }
+  map[KONTO_OVER_TID_SUMMA_KEY] = saved[KONTO_OVER_TID_SUMMA_KEY] === false ? false : true;
   return map;
 }
 
@@ -15848,7 +15857,26 @@ function collectKontoOverTid(fromIso, toIso){
 function visibleKontoOverTidSeries(){
   if(!kontoOverTidSession) return [];
   const on = kontoOverTidSession.onMap || {};
-  return kontoOverTidSession.series.filter(s => on[s.name] !== false);
+  const list = kontoOverTidSession.series.filter(s => on[s.name] !== false);
+  if(on[KONTO_OVER_TID_SUMMA_KEY] !== false && list.length){
+    const n = (kontoOverTidSession.months || []).length;
+    const values = [];
+    for(let i = 0; i < n; i++){
+      let sum = 0;
+      for(const s of list){
+        const v = s.values[i];
+        if(Number.isFinite(v)) sum += v;
+      }
+      values.push(sum);
+    }
+    list.push({
+      name: 'Summa',
+      values: values,
+      color: KONTO_OVER_TID_SUMMA_COLOR,
+      isSum: true
+    });
+  }
+  return list;
 }
 
 function kontoOverTidClipboardText(){
@@ -15929,11 +15957,12 @@ function buildKontoOverTidChart(months, series){
 
   for(const s of series){
     const pts = s.values.map((v, i) => xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1));
+    const sw = s.isSum ? '2.8' : '2.2';
     if(pts.length === 1){
       svg += '<circle cx="' + xAt(0).toFixed(1) + '" cy="' + yAt(s.values[0]).toFixed(1)
         + '" r="3.2" fill="' + s.color + '"/>';
     } else {
-      svg += '<polyline fill="none" stroke="' + s.color + '" stroke-width="2.2"'
+      svg += '<polyline fill="none" stroke="' + s.color + '" stroke-width="' + sw + '"'
         + ' stroke-linejoin="round" stroke-linecap="round" points="'
         + pts.join(' ') + '"/>';
     }
@@ -15990,6 +16019,12 @@ function kontoOverTidTogglesHtml(series, onMap){
       + escapeHtml(s.name)
       + '</label>';
   }
+  html += '<label class="konto-over-tid-summa" style="color:' + KONTO_OVER_TID_SUMMA_COLOR + '">'
+    + '<input type="checkbox" data-konto-over-tid="' + KONTO_OVER_TID_SUMMA_KEY + '"'
+    + (onMap[KONTO_OVER_TID_SUMMA_KEY] !== false ? ' checked' : '') + '>'
+    + '<span class="konto-over-tid-swatch" aria-hidden="true"></span>'
+    + 'Summa'
+    + '</label>';
   html += '</div>';
   return html;
 }
