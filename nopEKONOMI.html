@@ -2985,6 +2985,37 @@ body.app-select-open{
   font-style:italic;
   color:var(--text-on-paper-soft);
 }
+.konto-over-tid-toggles{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 16px;
+  margin:0 0 12px;
+  padding:8px 10px;
+  background:var(--paper-surface);
+  border:1px solid var(--paper-line);
+  border-radius:8px;
+}
+.konto-over-tid-toggles label{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  cursor:pointer;
+  font-size:13px;
+  font-weight:600;
+  color:var(--text-on-paper);
+  user-select:none;
+}
+.konto-over-tid-toggles input{
+  margin:0;
+  accent-color:currentColor;
+}
+.konto-over-tid-toggles .konto-over-tid-swatch{
+  display:inline-block;
+  width:14px;
+  height:0;
+  border-top:3px solid currentColor;
+  flex:0 0 auto;
+}
 .chart-bar-hitarea{
   cursor:help;
   pointer-events:all;
@@ -4519,6 +4550,7 @@ tbody tr.row-future td{ font-style:italic; }
         <option value="kategoriRapport">Kategori-Rapport</option>
         <option value="payeeRapport">Payee-Rapport</option>
         <option value="nettoOverTid">Netto över tid</option>
+        <option value="kontoOverTid">Konto över tid</option>
         <option value="" disabled class="menu-sep menu-sep-title">──── Topplistor ────</option>
         <option value="topPayee">Payee</option>
         <option value="topKategori">Kategori</option>
@@ -5491,7 +5523,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261211 v01';
+const APP_VERSION = '261213 v01';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -13366,8 +13398,9 @@ function applyTimePreset(mode){
   reportTo.value = range.to;
   syncReportBucketMode();
   // Netto över tid funkar inte med årsaggregat — tvinga Kategori.
+  // Konto över tid klarar årsnycklar och får ligga kvar.
   if(mode === 'arsred' || mode === 'arsperioder'){
-    reportMenu.value = 'kategoriRapport';
+    if(reportMenu.value !== 'kontoOverTid') reportMenu.value = 'kategoriRapport';
   }
   // Månadsperioder: Kategori, Payee och Netto. Topplista byts till Kategori.
   if(monthPeriodMonths(mode)){
@@ -13954,6 +13987,7 @@ function clearReportCanvas(){
   }
   reportChartSeries = Object.create(null);
   toplistSession = null;
+  kontoOverTidSession = null;
   hideReportRowChart();
   syncReportCopyBtn();
 }
@@ -13992,6 +14026,19 @@ function reportNetChartToTsv(root){
 function buildReportClipboardText(){
   if(reportMenu && String(reportMenu.value).startsWith('top')){
     return topListClipboardTextFromDom();
+  }
+  if(reportMenu && reportMenu.value === 'kontoOverTid'){
+    const wrap = reportBody && reportBody.querySelector('.report-table-wrap');
+    if(!wrap || !reportBody.classList.contains('has-report')) return '';
+    const parts = [];
+    const titleEl = wrap.querySelector('.report-table-title');
+    const updatedEl = wrap.querySelector('.report-table-updated');
+    if(titleEl) parts.push(reportPlainText(titleEl));
+    if(updatedEl) parts.push(reportPlainText(updatedEl));
+    if(parts.length) parts.push('');
+    const tsv = kontoOverTidClipboardText();
+    if(tsv) parts.push(tsv);
+    return parts.join('\n').trim();
   }
   const wrap = reportBody && reportBody.querySelector('.report-table-wrap');
   if(!wrap || !reportBody.classList.contains('has-report')) return '';
@@ -14633,7 +14680,8 @@ function printHtmlDocument(title, bodyHtml, opts){
 }
 
 async function printReportChartRoot(root){
-  if(reportBody && reportBody.classList.contains('report-chart-layout')){
+  if(reportBody && reportBody.classList.contains('report-chart-layout')
+    && !(reportMenu && reportMenu.value === 'kontoOverTid')){
     const from = activeReportRange.from || reportFrom.value;
     const to = activeReportRange.to || reportTo.value;
     if(from && to){
@@ -15718,6 +15766,275 @@ function renderNetOverTimeReport(fromIso, toIso){
 
   wrap.innerHTML = head + '<div class="report-table-scroll">' + buildNetOverTimeChart(points, opening) + '</div>';
   reportBody.appendChild(wrap);
+  syncReportCopyBtn();
+}
+
+const KONTO_OVER_TID_PREFS_KEY = 'msmoney_konto_over_tid__' + STORAGE_SCOPE;
+const KONTO_OVER_TID_COLORS = [
+  '#2B579A', '#3A8F5C', '#A33B3B', '#C47A2C', '#6B4C9A',
+  '#1A7A8C', '#8C4A6E', '#5B7A1A', '#C45C2C', '#3D5A80',
+  '#2A9D8F', '#E76F51', '#264653', '#E9C46A', '#7B2D8E'
+];
+let kontoOverTidSession = null;
+
+function kontoOverTidColor(i){
+  return KONTO_OVER_TID_COLORS[i % KONTO_OVER_TID_COLORS.length];
+}
+
+function loadKontoOverTidOnMap(names){
+  let saved = {};
+  try{
+    const all = JSON.parse(localStorage.getItem(KONTO_OVER_TID_PREFS_KEY));
+    const raw = all && bookId ? all[bookId] : null;
+    if(raw && typeof raw === 'object') saved = raw;
+  } catch(e){ /* ignore */ }
+  const map = Object.create(null);
+  for(const name of names){
+    map[name] = saved[name] === false ? false : true;
+  }
+  return map;
+}
+
+function saveKontoOverTidOnMap(map){
+  if(!bookId || !map) return;
+  try{
+    const all = JSON.parse(localStorage.getItem(KONTO_OVER_TID_PREFS_KEY));
+    const store = all && typeof all === 'object' ? all : {};
+    store[bookId] = map;
+    localStorage.setItem(KONTO_OVER_TID_PREFS_KEY, JSON.stringify(store));
+  } catch(e){ /* ignore */ }
+}
+
+function collectKontoOverTid(fromIso, toIso){
+  const months = reportPeriodKeysInRange(fromIso, toIso);
+  const names = (book && book.order) ? book.order.slice() : [];
+  const monthSet = new Set(months);
+  const firstMk = months.length ? months[0] : '';
+  const monthly = Object.create(null);
+  const opening = Object.create(null);
+  for(const name of names){
+    monthly[name] = Object.create(null);
+    opening[name] = 0;
+    const acc = book.accounts[name];
+    if(!acc || !Array.isArray(acc.rows)) continue;
+    for(const r of acc.rows){
+      const d = (r.date || '').trim();
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      if(!txDateIsCountable(d)) continue;
+      if(!rowMatchesYearPeriodFilter(d)) continue;
+      const amount = typeof r.total === 'number' ? r.total : Number(r.total);
+      if(!Number.isFinite(amount)) continue;
+      const mk = reportPeriodKeyFromIso(d);
+      if(firstMk && mk < firstMk) opening[name] += amount;
+      else if(monthSet.has(mk)) monthly[name][mk] = (monthly[name][mk] || 0) + amount;
+    }
+  }
+  const series = names.map((name, i) => {
+    const values = [];
+    let cum = opening[name] || 0;
+    for(const mk of months){
+      cum += monthly[name][mk] || 0;
+      values.push(cum);
+    }
+    return {
+      name: name,
+      values: values,
+      color: kontoOverTidColor(i)
+    };
+  });
+  return { months: months, series: series };
+}
+
+function visibleKontoOverTidSeries(){
+  if(!kontoOverTidSession) return [];
+  const on = kontoOverTidSession.onMap || {};
+  return kontoOverTidSession.series.filter(s => on[s.name] !== false);
+}
+
+function kontoOverTidClipboardText(){
+  if(!kontoOverTidSession) return '';
+  const visible = visibleKontoOverTidSeries();
+  const months = kontoOverTidSession.months || [];
+  const header = ['Period'].concat(visible.map(s => s.name));
+  const lines = [header.join('\t')];
+  for(let i = 0; i < months.length; i++){
+    const row = [months[i]];
+    for(const s of visible){
+      const v = s.values[i];
+      row.push(Number.isFinite(v) ? String(Math.round(v)) : '');
+    }
+    lines.push(row.join('\t'));
+  }
+  return lines.join('\n');
+}
+
+function buildKontoOverTidChart(months, series){
+  if(!series.length){
+    return '<div class="trend-line-chart-wrap">'
+      + '<p class="payee-chart-empty">Inga konton valda.</p></div>';
+  }
+  if(!months.length){
+    return '<div class="trend-line-chart-wrap">'
+      + '<p class="payee-chart-empty">Inga perioder i valt datumintervall.</p></div>';
+  }
+
+  let ymin = Infinity;
+  let ymax = -Infinity;
+  const bump = v => {
+    if(!Number.isFinite(v)) return;
+    if(v < ymin) ymin = v;
+    if(v > ymax) ymax = v;
+  };
+  for(const s of series){
+    for(const v of s.values) bump(v);
+  }
+  if(!Number.isFinite(ymin) || !Number.isFinite(ymax)){
+    ymin = 0;
+    ymax = 1;
+  }
+  if(ymax <= ymin) ymax = ymin + 1;
+  const padY = (ymax - ymin) * 0.08 || 1;
+  ymin -= padY;
+  ymax += padY;
+
+  const mobile = isReportMobileLayout();
+  const W = 560;
+  const H = mobile ? 280 : 240;
+  const yPad = trendChartYAxisPad(ymin, ymax);
+  let padL = yPad.padL;
+  if(mobile) padL = Math.max(padL, Math.ceil(yPad.yChars * 16.5) + 24);
+  const padR = 18;
+  const padT = 16;
+  const padB = mobile ? 42 : 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const n = months.length;
+  const xAt = i => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const yAt = v => padT + plotH - ((v - ymin) / (ymax - ymin)) * plotH;
+  const grid = '#A8BDD4';
+  const axis = '#5A6F88';
+  const axisFs = mobile ? 13.5 : 9;
+
+  let svg = '';
+  for(let g = 0; g <= 3; g++){
+    const gy = padT + (plotH * g) / 3;
+    svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy + '"'
+      + ' stroke="' + grid + '" stroke-width="0.6" opacity="0.55"/>';
+  }
+  if(ymin < 0 && ymax > 0){
+    const zy = yAt(0);
+    svg += '<line x1="' + padL + '" y1="' + zy + '" x2="' + (W - padR) + '" y2="' + zy + '"'
+      + ' stroke="' + axis + '" stroke-width="1" opacity="0.45"/>';
+  }
+
+  for(const s of series){
+    const pts = s.values.map((v, i) => xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1));
+    if(pts.length === 1){
+      svg += '<circle cx="' + xAt(0).toFixed(1) + '" cy="' + yAt(s.values[0]).toFixed(1)
+        + '" r="3.2" fill="' + s.color + '"/>';
+    } else {
+      svg += '<polyline fill="none" stroke="' + s.color + '" stroke-width="2.2"'
+        + ' stroke-linejoin="round" stroke-linecap="round" points="'
+        + pts.join(' ') + '"/>';
+    }
+    for(let i = 0; i < n; i++){
+      svg += '<circle cx="' + xAt(i).toFixed(1) + '" cy="' + yAt(s.values[i]).toFixed(1)
+        + '" r="2.4" fill="' + s.color + '">'
+        + '<title>' + escapeHtml(s.name + ' ' + monthKeyYyMm(months[i]) + ' '
+          + formatAmount(Math.round(s.values[i]))) + '</title></circle>';
+    }
+  }
+
+  for(let g = 0; g <= 3; g++){
+    const val = ymax - ((ymax - ymin) * g) / 3;
+    const gy = padT + (plotH * g) / 3;
+    svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3) + '" text-anchor="end"'
+      + ' class="tl-axis" font-family="JetBrains Mono, monospace" font-size="' + axisFs + '" fill="' + axis + '">'
+      + escapeHtml(formatReportInt(Math.round(val))) + '</text>';
+  }
+
+  const labelIdx = [];
+  if(n > 0) labelIdx.push(0);
+  if(n > 2) labelIdx.push(Math.floor((n - 1) / 2));
+  if(n > 1) labelIdx.push(n - 1);
+  const seen = Object.create(null);
+  for(const i of labelIdx){
+    if(seen[i]) continue;
+    seen[i] = 1;
+    svg += '<text x="' + xAt(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle"'
+      + ' class="tl-axis" font-family="JetBrains Mono, monospace" font-size="' + axisFs + '" fill="' + axis + '">'
+      + escapeHtml(monthKeyYyMm(months[i])) + '</text>';
+  }
+
+  for(let i = 0; i < n; i++){
+    const mk = monthKeyYyMm(months[i]);
+    const lines = series.map(s => s.name + '  ' + formatReportInt(Math.round(s.values[i])));
+    svg += trendLineMonthHitMarkup(xAt, i, n, padT, plotH, mk, lines);
+  }
+
+  return '<div class="trend-line-chart-wrap">'
+    + '<svg class="payee-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img"'
+    + ' data-pad-l="' + padL + '" data-y-chars="' + yPad.yChars + '"'
+    + ' aria-label="Konto över tid">'
+    + svg + '</svg></div>';
+}
+
+function kontoOverTidTogglesHtml(series, onMap){
+  let html = '<div class="konto-over-tid-toggles" role="group" aria-label="Konton i diagrammet">';
+  for(const s of series){
+    const on = onMap[s.name] !== false;
+    html += '<label style="color:' + s.color + '">'
+      + '<input type="checkbox" data-konto-over-tid="' + escapeAttr(s.name) + '"'
+      + (on ? ' checked' : '') + '>'
+      + '<span class="konto-over-tid-swatch" aria-hidden="true"></span>'
+      + escapeHtml(s.name)
+      + '</label>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function paintKontoOverTidChart(){
+  const host = el('kontoOverTidChart');
+  if(!host || !kontoOverTidSession) return;
+  host.innerHTML = buildKontoOverTidChart(
+    kontoOverTidSession.months,
+    visibleKontoOverTidSeries()
+  );
+}
+
+function renderKontoOverTidReport(fromIso, toIso){
+  setActiveReportRange(fromIso, toIso);
+  const dataTo = reportCollectToIso(toIso);
+  const data = collectKontoOverTid(fromIso, dataTo);
+  const onMap = loadKontoOverTidOnMap(data.series.map(s => s.name));
+
+  clearReportCanvas();
+  kontoOverTidSession = {
+    months: data.months,
+    series: data.series,
+    onMap: onMap
+  };
+  if(reportPlaceholder) reportPlaceholder.hidden = true;
+  reportBody.classList.add('has-report', 'report-chart-layout');
+
+  const wrap = document.createElement('div');
+  wrap.className = 'report-table-wrap';
+  const head = reportTableHeadHtml('KONTO ÖVER TID' + reportTimeTitleSuffixHtml(), fromIso, toIso, data.months);
+  wrap.innerHTML = head
+    + kontoOverTidTogglesHtml(data.series, onMap)
+    + '<div class="report-table-scroll" id="kontoOverTidChart"></div>';
+  wrap.addEventListener('change', e => {
+    const box = e.target && e.target.closest && e.target.closest('input[data-konto-over-tid]');
+    if(!box || !kontoOverTidSession) return;
+    const name = box.getAttribute('data-konto-over-tid') || '';
+    if(!name) return;
+    kontoOverTidSession.onMap[name] = !!box.checked;
+    saveKontoOverTidOnMap(kontoOverTidSession.onMap);
+    paintKontoOverTidChart();
+  });
+  reportBody.appendChild(wrap);
+  paintKontoOverTidChart();
   syncReportCopyBtn();
 }
 
@@ -19767,7 +20084,8 @@ const REPORT_KINDS = new Set([
   'topKategori',
   'topUnderkategori',
   'topplistor',
-  'nettoOverTid'
+  'nettoOverTid',
+  'kontoOverTid'
 ]);
 
 function readReportPrefsStore(){
@@ -19887,6 +20205,10 @@ function runReport(){
   }
   if(kind === 'nettoOverTid'){
     renderNetOverTimeReport(from, to);
+    return;
+  }
+  if(kind === 'kontoOverTid'){
+    renderKontoOverTidReport(from, to);
     return;
   }
 
