@@ -5529,7 +5529,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261215 v01';
+const APP_VERSION = '261215 v02';
 const AGENT_DEBUG_ENABLED = false;
 
 function dbgMobileFile(hypothesisId, location, message, data){
@@ -5554,13 +5554,16 @@ function dbgMobileFile(hypothesisId, location, message, data){
       box = document.createElement('div');
       box.id = 'startFileDebug';
       box.className = 'notice';
+      box.style.whiteSpace = 'pre-wrap';
+      box.style.wordBreak = 'break-word';
+      box.style.fontSize = '11px';
       msgs.appendChild(box);
     }
     const line = hypothesisId + ' ' + message;
     const extra = data ? ' ' + JSON.stringify(data) : '';
     const prev = box.getAttribute('data-log') || '';
     const keep = (prev ? prev + '\n' : '') + line + extra;
-    const clipped = keep.split('\n').slice(-8).join('\n');
+    const clipped = keep.split('\n').slice(-12).join('\n');
     box.setAttribute('data-log', clipped);
     box.textContent = clipped;
   } catch(e){ /* ignore */ }
@@ -6388,6 +6391,9 @@ function updateBookFileSyncStatusUi(){
       const fire = e => {
         e.preventDefault();
         e.stopPropagation();
+        dbgMobileFile('F', 'nopEKONOMI.html:startFileSyncNotice', 'tap', {
+          type: e.type
+        });
         requestMobileBookFileReadRetry();
       };
       phoneBox.addEventListener('click', fire);
@@ -6491,7 +6497,7 @@ async function applyMobileBookFromHandle(fileHandle){
     throw new Error('Valde "' + pickedName + '" men den öppna boken är "' + wantedName + '".');
   }
   rememberLiveHandle(bookId, 'file', fileHandle);
-  const parsed = await withTimeout(readBookFileRaw(fileHandle), 20000, null);
+  const parsed = await withTimeout(readBookFileRaw(fileHandle), 10000, null);
   dbgMobileFile('E', 'nopEKONOMI.html:applyMobileBookFromHandle', parsed ? 'parsed ok' : 'read timeout', {
     fileName: parsed && parsed.fileName || null,
     lastModified: parsed && parsed.lastModified || null
@@ -6507,23 +6513,31 @@ async function applyMobileBookFromHandle(fileHandle){
 }
 
 async function pickMobileBookFileHandle(){
+  const live = liveHandle(bookId, 'file');
   dbgMobileFile('B', 'nopEKONOMI.html:pickMobileBookFileHandle', 'picker apis', {
     openFile: typeof window.showOpenFilePicker === 'function',
-    dir: typeof window.showDirectoryPicker === 'function'
+    dir: typeof window.showDirectoryPicker === 'function',
+    startInHandle: !!(live && live.name),
+    startInName: live && live.name || null
   });
   if(typeof window.showOpenFilePicker === 'function'){
+    const base = {
+      id: 'hemekonomi-bookfile-' + STORAGE_SCOPE,
+      mode: 'read',
+      multiple: false
+    };
+    const tryPick = async (opts) => {
+      const picks = await window.showOpenFilePicker(opts);
+      return picks && picks[0] ? picks[0] : null;
+    };
     try{
-      const picks = await window.showOpenFilePicker({
-        id: 'hemekonomi-bookfile-' + STORAGE_SCOPE,
-        mode: 'read',
-        multiple: false,
-        startIn: 'documents',
-        types: [{ description: 'Bokfil', accept: { 'application/json': ['.json'] } }]
-      });
-      const fileHandle = picks && picks[0] ? picks[0] : null;
+      const opts = Object.assign({}, base);
+      if(live && typeof live.getFile === 'function') opts.startIn = live;
+      const fileHandle = await tryPick(opts);
       dbgMobileFile('C', 'nopEKONOMI.html:pickMobileBookFileHandle', 'openFile result', {
         got: !!fileHandle,
-        name: fileHandle && fileHandle.name || null
+        name: fileHandle && fileHandle.name || null,
+        usedStartIn: !!(opts.startIn)
       });
       return fileHandle;
     } catch(e){
@@ -6531,7 +6545,21 @@ async function pickMobileBookFileHandle(){
         name: e && e.name || null,
         message: String(e && e.message || e || '').slice(0, 180)
       });
-      throw e;
+      if(e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) throw e;
+      try{
+        const fileHandle = await tryPick(base);
+        dbgMobileFile('C', 'nopEKONOMI.html:pickMobileBookFileHandle', 'openFile retry', {
+          got: !!fileHandle,
+          name: fileHandle && fileHandle.name || null
+        });
+        return fileHandle;
+      } catch(e2){
+        dbgMobileFile('B', 'nopEKONOMI.html:pickMobileBookFileHandle', 'openFile retry threw', {
+          name: e2 && e2.name || null,
+          message: String(e2 && e2.message || e2 || '').slice(0, 180)
+        });
+        throw e2;
+      }
     }
   }
   if(typeof window.showDirectoryPicker === 'function'){
@@ -6584,20 +6612,19 @@ async function runMobileBookFileReadRetry(){
 
     if(fileHandle && typeof fileHandle.getFile === 'function'){
       if(box) box.textContent = 'Läser bokfilen…';
-      if(typeof fileHandle.requestPermission === 'function'){
-        const perm = await withTimeout(fileHandle.requestPermission({ mode: 'read' }), 8000, 'timeout');
-        dbgMobileFile('A', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'requestPermission', {
-          perm: perm
+      try{
+        await applyMobileBookFromHandle(fileHandle);
+        return;
+      } catch(e){
+        dbgMobileFile('A', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'live handle failed', {
+          name: e && e.name || null,
+          message: String(e && e.message || e || '').slice(0, 180)
         });
-        if(perm !== 'granted'){
-          mobileNeedFilePicker = true;
-          setBookDriveContact(false);
-          showAppToast('Kunde inte nå bokfilen automatiskt. Tryck igen för att välja den.');
-          return;
-        }
+        mobileNeedFilePicker = true;
+        setBookDriveContact(false);
+        showAppToast('Kunde inte nå bokfilen automatiskt. Tryck igen för att välja den.');
+        return;
       }
-      await applyMobileBookFromHandle(fileHandle);
-      return;
     }
 
     if(box) box.textContent = 'Väljer bokfil…';
