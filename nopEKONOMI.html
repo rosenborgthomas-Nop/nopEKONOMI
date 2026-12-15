@@ -5529,45 +5529,8 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261215 v03';
+const APP_VERSION = '261215 v04';
 const AGENT_DEBUG_ENABLED = false;
-
-function dbgMobileFile(hypothesisId, location, message, data){
-  const payload = {
-    sessionId: 'ee72b9',
-    runId: 'mobile-file-read',
-    hypothesisId: hypothesisId,
-    location: location,
-    message: message,
-    data: data || {},
-    timestamp: Date.now(),
-    version: APP_VERSION
-  };
-  // #region agent log
-  fetch('http://127.0.0.1:7674/ingest/41c900a8-aaca-4462-a722-1ca4ba5a8088',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ee72b9'},body:JSON.stringify({sessionId:'ee72b9',location:location,message:message,data:Object.assign({hypothesisId:hypothesisId,runId:'mobile-file-read'},data||{}),timestamp:Date.now(),hypothesisId:hypothesisId,runId:'mobile-file-read'})}).catch(()=>{});
-  // #endregion
-  try{
-    const msgs = typeof el === 'function' ? el('startMessages') : null;
-    if(!msgs) return;
-    let box = el('startFileDebug');
-    if(!box){
-      box = document.createElement('div');
-      box.id = 'startFileDebug';
-      box.className = 'notice';
-      box.style.whiteSpace = 'pre-wrap';
-      box.style.wordBreak = 'break-word';
-      box.style.fontSize = '11px';
-      msgs.appendChild(box);
-    }
-    const line = hypothesisId + ' ' + message;
-    const extra = data ? ' ' + JSON.stringify(data) : '';
-    const prev = box.getAttribute('data-log') || '';
-    const keep = (prev ? prev + '\n' : '') + line + extra;
-    const clipped = keep.split('\n').slice(-12).join('\n');
-    box.setAttribute('data-log', clipped);
-    box.textContent = clipped;
-  } catch(e){ /* ignore */ }
-}
 
 function agentLog(hypothesisId, location, message, data){
   if(!AGENT_DEBUG_ENABLED) return;
@@ -6322,31 +6285,15 @@ function rememberMobileBookFileFlag(id){
 
 function requestMobileBookFileReadRetry(){
   const now = Date.now();
-  if(now - mobileBookReadRetryAt < 700){
-    dbgMobileFile('F', 'nopEKONOMI.html:requestMobileBookFileReadRetry', 'debounce skip', {
-      dt: now - mobileBookReadRetryAt,
-      busy: mobileBookReadRetryBusy
-    });
-    return;
-  }
+  if(now - mobileBookReadRetryAt < 700) return;
   mobileBookReadRetryAt = now;
   runMobileBookFileReadRetry();
 }
 
 async function prefetchMobileBookFileHandle(id){
   if(!id || id !== bookId) return;
-  if(liveHandle(id, 'file')){
-    dbgMobileFile('A', 'nopEKONOMI.html:prefetchMobileBookFileHandle', 'already live', {
-      name: liveHandle(id, 'file') && liveHandle(id, 'file').name || null
-    });
-    return;
-  }
+  if(liveHandle(id, 'file')) return;
   const handle = await withTimeout(idbGetRaw(id), 2500, null);
-  dbgMobileFile('A', 'nopEKONOMI.html:prefetchMobileBookFileHandle', 'idb result', {
-    found: !!(handle && typeof handle.getFile === 'function'),
-    name: handle && handle.name || null,
-    ctor: handle ? (handle.constructor && handle.constructor.name) : null
-  });
   if(!handle || id !== bookId) return;
   if(typeof handle.getFile !== 'function') return;
   rememberLiveHandle(id, 'file', handle);
@@ -6391,9 +6338,6 @@ function updateBookFileSyncStatusUi(){
       const fire = e => {
         e.preventDefault();
         e.stopPropagation();
-        dbgMobileFile('F', 'nopEKONOMI.html:startFileSyncNotice', 'tap', {
-          type: e.type
-        });
         requestMobileBookFileReadRetry();
       };
       phoneBox.addEventListener('click', fire);
@@ -6479,22 +6423,10 @@ async function applyMobileBookFromFile(file){
   const wantedName = bookMainFileName(bookName(bookId));
   const pickedName = String(file && file.name || '');
   const title = bookNameFromMainFileName(pickedName);
-  dbgMobileFile('D', 'nopEKONOMI.html:applyMobileBookFromFile', 'apply start', {
-    wantedName: wantedName,
-    pickedName: pickedName,
-    title: title,
-    book: bookName(bookId),
-    size: file && file.size || null
-  });
   if(title && title.toLowerCase() !== String(bookName(bookId) || '').toLowerCase()){
     throw new Error('Valde "' + pickedName + '" men den öppna boken är "' + wantedName + '".');
   }
   const text = await withTimeout(file.text(), 10000, null);
-  dbgMobileFile('E', 'nopEKONOMI.html:applyMobileBookFromFile', text == null ? 'read timeout' : 'text ok', {
-    fileName: pickedName,
-    lastModified: file && file.lastModified || null,
-    chars: text == null ? null : text.length
-  });
   if(text == null) throw new Error('Bokfilen svarade inte.');
   let raw;
   try{
@@ -6545,51 +6477,25 @@ function pickMobileBookFileViaInput(){
     input.addEventListener('cancel', () => {
       finish(Object.assign(new Error('Ingen fil valdes.'), { name: 'AbortError' }));
     });
-    dbgMobileFile('B', 'nopEKONOMI.html:pickMobileBookFileViaInput', 'input click', {
-      accept: input.accept
-    });
     input.click();
   });
 }
 
 async function runMobileBookFileReadRetry(){
-  if(mobileBookReadRetryBusy){
-    dbgMobileFile('F', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'busy skip', {});
-    return;
-  }
-  if(!bookId || !isFileBook(bookId)){
-    dbgMobileFile('F', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'no file book', {
-      bookId: bookId || '',
-      fileBook: !!(bookId && isFileBook(bookId))
-    });
-    return;
-  }
+  if(mobileBookReadRetryBusy) return;
+  if(!bookId || !isFileBook(bookId)) return;
   const box = el('startFileSyncNotice');
   mobileBookReadRetryBusy = true;
   if(box) box.style.opacity = '0.6';
-  dbgMobileFile('A', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'retry start', {
-    method: 'input',
-    remembered: hasRememberedMobileBookFile(bookId),
-    contact: !!bookDriveContact
-  });
   try{
     if(box) box.textContent = 'Väljer bokfil…';
     const file = await pickMobileBookFileViaInput();
-    dbgMobileFile('C', 'nopEKONOMI.html:runMobileBookFileReadRetry', 'input result', {
-      got: !!file,
-      name: file && file.name || null,
-      size: file && file.size || null
-    });
     if(!file) throw new Error('Ingen fil valdes.');
     if(box) box.textContent = 'Läser bokfilen…';
     await applyMobileBookFromFile(file);
   } catch(e){
     const aborted = e && (e.name === 'AbortError' || e.name === 'NotAllowedError'
       || /Ingen fil valdes/i.test(String(e.message || '')));
-    dbgMobileFile('B', 'nopEKONOMI.html:runMobileBookFileReadRetry', aborted ? 'aborted' : 'error', {
-      name: e && e.name || null,
-      message: String(e && e.message || e || '').slice(0, 180)
-    });
     if(!aborted){
       setBookDriveContact(false);
       showAppToast((e && e.message) ? e.message : 'Kunde inte läsa bokfilen.');
