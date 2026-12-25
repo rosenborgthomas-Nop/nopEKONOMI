@@ -5529,7 +5529,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261215 v04';
+const APP_VERSION = '261225 v01';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -13079,7 +13079,7 @@ const REPORT_TIME_MODES = new Set([
 
 // month | monthPeriod | year | yearPeriod — styr kolumner/staplar i rapporterna.
 let reportBucketMode = 'month';
-// Årsperioder: samma MM-DD-fönster varje år (från bokens första→sista datum).
+// Årsperioder: hela kalenderår från första till sista året i boken, 1/1–31/12.
 let reportYearPeriodStartMd = ''; // 'MM-DD'
 let reportYearPeriodEndMd = '';
 // Månadsperioder: dag 1 … dagens dagtal i varje av de senaste N månaderna.
@@ -13098,15 +13098,8 @@ function syncYearPeriodWindow(){
     reportYearPeriodEndMd = '';
     return;
   }
-  const earliest = earliestBookDateIso(true);
-  const latest = latestBookDateIso(true) || todayIsoDate();
-  if(/^\d{4}-\d{2}-\d{2}$/.test(earliest) && /^\d{4}-\d{2}-\d{2}$/.test(latest)){
-    reportYearPeriodStartMd = earliest.slice(5, 10);
-    reportYearPeriodEndMd = latest.slice(5, 10);
-  } else {
-    reportYearPeriodStartMd = '01-01';
-    reportYearPeriodEndMd = todayIsoDate().slice(5, 10);
-  }
+  reportYearPeriodStartMd = '01-01';
+  reportYearPeriodEndMd = '12-31';
 }
 
 function syncReportBucketMode(){
@@ -13365,10 +13358,14 @@ function datesForTimePreset(mode){
       break;
     }
     case 'arsperioder': {
-      // Samma datumfönster varje år: från bokens första MM-DD till sista MM-DD.
+      // Hela kalenderår: 1/1 första året till 31/12 sista året som finns i boken.
       const earliest = earliestBookDateIso(true);
       const latest = latestBookDateIso(true) || today;
-      return { from: earliest, to: latest };
+      const y0 = Number(String(earliest).slice(0, 4));
+      const y1 = Number(String(latest).slice(0, 4));
+      from = isoFromYmd(y0, 1, 1);
+      to = isoFromYmd(y1, 12, 31);
+      break;
     }
     case 'manadsperioder6':
     case 'manadsperioder': {

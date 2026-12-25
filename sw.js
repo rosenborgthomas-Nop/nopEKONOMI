@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nopEKONOMI-261215-v04';
+const CACHE_NAME = 'nopEKONOMI-261225-v01';
 const ASSETS = [
   './',
   './nopEKONOMI.html',
