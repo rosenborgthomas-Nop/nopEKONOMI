@@ -5529,7 +5529,7 @@ tbody tr.row-future td{ font-style:italic; }
 (function(){
 'use strict';
 
-const APP_VERSION = '261225 v04';
+const APP_VERSION = '261226 v01';
 const AGENT_DEBUG_ENABLED = false;
 
 function agentLog(hypothesisId, location, message, data){
@@ -13114,11 +13114,61 @@ function syncYearPeriodWindow(){
   reportYearPeriodEndMd = '12-31';
 }
 
+function kontoOverTidReportActive(){
+  return !!(reportMenu && reportMenu.value === 'kontoOverTid');
+}
+
+const KONTO_OVER_TID_TIME_HIDE = new Set(['currentMonth', 'last30']);
+
+function syncKontoOverTidTimeOptions(){
+  if(!reportTimeMenu) return;
+  const konto = kontoOverTidReportActive();
+  for(const opt of reportTimeMenu.options){
+    if(!KONTO_OVER_TID_TIME_HIDE.has(opt.value)) continue;
+    opt.hidden = konto;
+    opt.disabled = konto;
+  }
+  if(konto && KONTO_OVER_TID_TIME_HIDE.has(reportTimeMenu.value)){
+    reportTimeMenu.value = 'manadsperioder';
+    applyTimePreset('manadsperioder');
+  }
+}
+
+function snapKontoOverTidRange(fromIso, toIso){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fromIso || '') || !/^\d{4}-\d{2}-\d{2}$/.test(toIso || '')){
+    return { from: fromIso, to: toIso };
+  }
+  const yearMode = reportBucketMode === 'year' || reportBucketMode === 'yearPeriod';
+  const fy = Number(fromIso.slice(0, 4));
+  const fm = Number(fromIso.slice(5, 7));
+  const ty = Number(toIso.slice(0, 4));
+  const tm = Number(toIso.slice(5, 7));
+  let from = yearMode ? isoFromYmd(fy, 1, 1) : startOfMonthIso(fy, fm);
+  let to = yearMode ? isoFromYmd(ty, 12, 31) : endOfCalendarMonthIso(ty, tm);
+  const today = todayIsoDate();
+  const curY = Number(today.slice(0, 4));
+  if(yearMode){
+    if(ty > curY) to = isoFromYmd(curY, 12, 31);
+  } else {
+    const curMonthEnd = endOfMonthIso(today);
+    if(to > curMonthEnd) to = curMonthEnd;
+  }
+  const earliest = earliestBookDateIso(true);
+  if(/^\d{4}-\d{2}-\d{2}$/.test(earliest || '')){
+    const ey = Number(earliest.slice(0, 4));
+    const em = Number(earliest.slice(5, 7));
+    const eFrom = yearMode ? isoFromYmd(ey, 1, 1) : startOfMonthIso(ey, em);
+    if(from < eFrom) from = eFrom;
+  }
+  if(from > to) from = yearMode ? isoFromYmd(Number(to.slice(0, 4)), 1, 1) : startOfMonthIso(Number(to.slice(0, 4)), Number(to.slice(5, 7)));
+  return { from: from, to: to };
+}
+
 function syncReportBucketMode(){
   const v = reportTimeMenu.value;
   if(v === 'arsred') reportBucketMode = 'year';
   else if(v === 'arsperioder') reportBucketMode = 'yearPeriod';
-  else if(monthPeriodMonths(v)) reportBucketMode = 'monthPeriod';
+  else if(monthPeriodMonths(v) && !kontoOverTidReportActive()) reportBucketMode = 'monthPeriod';
   else reportBucketMode = 'month';
   if(reportBucketMode === 'monthPeriod'){
     reportMonthPeriodDay = Number(todayIsoDate().slice(8, 10)) || 1;
@@ -13187,7 +13237,7 @@ function reportTimeTitleSuffixHtml(){
   if(mode === 'arsperioder'){
     html += ' <span class="report-time-until">1/1\u201331/12</span>';
   }
-  if(monthPeriodMonths(mode)){
+  if(monthPeriodMonths(mode) && !kontoOverTidReportActive()){
     const day = reportMonthPeriodDay || Number(todayIsoDate().slice(8, 10)) || 1;
     html += ' <span class="report-time-until">' + escapeHtml('1\u2013' + day) + '</span>';
   }
@@ -15803,10 +15853,10 @@ function saveKontoOverTidOnMap(map){
 }
 
 function collectKontoOverTid(fromIso, toIso){
+  // Kontosaldo per hel månad/år: kumulativt inklusive startsaldo. Ingen dagklippning.
   const months = reportPeriodKeysInRange(fromIso, toIso);
   const names = (book && book.order) ? book.order.slice() : [];
   const monthSet = new Set(months);
-  const firstMk = months.length ? months[0] : '';
   const monthly = Object.create(null);
   const opening = Object.create(null);
   for(const name of names){
@@ -15818,12 +15868,15 @@ function collectKontoOverTid(fromIso, toIso){
       const d = (r.date || '').trim();
       if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
       if(!txDateIsCountable(d)) continue;
-      if(!rowMatchesYearPeriodFilter(d)) continue;
+      if(toIso && d > toIso) continue;
       const amount = typeof r.total === 'number' ? r.total : Number(r.total);
       if(!Number.isFinite(amount)) continue;
+      if(fromIso && d < fromIso){
+        opening[name] += amount;
+        continue;
+      }
       const mk = reportPeriodKeyFromIso(d);
-      if(firstMk && mk < firstMk) opening[name] += amount;
-      else if(monthSet.has(mk)) monthly[name][mk] = (monthly[name][mk] || 0) + amount;
+      if(monthSet.has(mk)) monthly[name][mk] = (monthly[name][mk] || 0) + amount;
     }
   }
   const series = names.map((name, i) => {
@@ -16027,9 +16080,13 @@ function paintKontoOverTidChart(){
 }
 
 function renderKontoOverTidReport(fromIso, toIso){
+  const snapped = snapKontoOverTidRange(fromIso, toIso);
+  fromIso = snapped.from;
+  toIso = snapped.to;
+  if(reportFrom) reportFrom.value = fromIso;
+  if(reportTo) reportTo.value = toIso;
   setActiveReportRange(fromIso, toIso);
-  const dataTo = reportCollectToIso(toIso);
-  const data = collectKontoOverTid(fromIso, dataTo);
+  const data = collectKontoOverTid(fromIso, toIso);
   const onMap = loadKontoOverTidOnMap(data.series.map(s => s.name));
 
   clearReportCanvas();
@@ -20181,6 +20238,7 @@ function saveReportState(){
 
 function runReport(){
   clear(reportMessages);
+  syncKontoOverTidTimeOptions();
   syncReportBucketMode();
 
   const timeMode = reportTimeMenu.value;
@@ -20202,8 +20260,8 @@ function runReport(){
     return;
   }
 
-  const from = reportFrom.value;
-  const to = reportTo.value;
+  let from = reportFrom.value;
+  let to = reportTo.value;
   if(!from || !to){
     addBox(reportMessages, 'notice', 'Ange både Från- och Till-datum.');
     return;
@@ -20211,6 +20269,13 @@ function runReport(){
   if(from > to){
     addBox(reportMessages, 'notice', 'Från-datum kan inte vara senare än Till-datum.');
     return;
+  }
+  if(kind === 'kontoOverTid'){
+    const snapped = snapKontoOverTidRange(from, to);
+    from = snapped.from;
+    to = snapped.to;
+    reportFrom.value = from;
+    reportTo.value = to;
   }
 
   saveReportState();
